@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Store scoped daily vital-sign drafts over the shared vault and freeze the confirmed candidate across publication retries.
+
 ## 0.8.3 - 2026-11-25
 
 - Plan exact offering withdrawal and history requests and validate that
