@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+## 0.8.4 - 2026-12-02
+
 - Store scoped daily vital-sign drafts over the shared vault and freeze the confirmed candidate across publication retries.
 
 ## 0.8.3 - 2026-11-25
