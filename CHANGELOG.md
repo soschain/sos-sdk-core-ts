@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+## 0.8.5 - 2026-12-03
+
 - Add a runtime-neutral incident-device client over the SOS capture and read
   operations. Keep an empty feed separate from a denied request and validate
   the authorized heart-rate projection before returning it.
