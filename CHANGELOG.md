@@ -3,6 +3,11 @@
 
 ## Unreleased
 
+- Add a runtime-neutral incident-device client over the SOS capture and read
+  operations. Keep an empty feed separate from a denied request and validate
+  the authorized heart-rate projection before returning it.
+
+
 ## 0.8.4 - 2026-12-02
 
 - Store scoped daily vital-sign drafts over the shared vault and freeze the confirmed candidate across publication retries.

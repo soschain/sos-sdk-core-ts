@@ -108,6 +108,10 @@
       "types": "./dist/consent-access-editor.d.ts",
       "default": "./dist/consent-access-editor.js"
     },
+    "./incident-device-client": {
+      "types": "./dist/incident-device-client.d.ts",
+      "default": "./dist/incident-device-client.js"
+    },
     "./gateway-routing": {
       "types": "./dist/gateway-routing.d.ts",
       "default": "./dist/gateway-routing.js"
@@ -154,7 +158,7 @@
     "@noble/post-quantum": "0.7.1",
     "antifraud-data-utils-ts": "0.4.0",
     "fhir-data-utils-ts": "0.8.2",
-    "sos-data-utils-ts": "0.8.4"
+    "sos-data-utils-ts": "0.8.9"
   },
   "devDependencies": {
     "@types/node": "^22.5.0",
