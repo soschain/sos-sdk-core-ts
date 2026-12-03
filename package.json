@@ -108,6 +108,10 @@
       "types": "./dist/consent-access-editor.d.ts",
       "default": "./dist/consent-access-editor.js"
     },
+    "./incident-device-client": {
+      "types": "./dist/incident-device-client.d.ts",
+      "default": "./dist/incident-device-client.js"
+    },
     "./gateway-routing": {
       "types": "./dist/gateway-routing.d.ts",
       "default": "./dist/gateway-routing.js"
