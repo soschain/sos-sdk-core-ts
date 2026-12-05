@@ -1,9 +1,9 @@
-import { normalizeUuid } from 'antifraud-data-utils-ts'
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts'
 import { DeviceClaim, DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims'
 import { GatewayRouteFormats, GatewayRouteSections } from 'sos-data-utils-ts/gateway-response-contract'
 import type { RouteContext } from 'sos-data-utils-ts/gateway-transport-contract'
 import { buildTenantResourceActionPath } from './gateway-routing.js'
+import { isPatientDeviceAssociationId as uuid, isPatientDeviceReference as deviceUrn } from './patient-device-association-directory.js'
 
 export type PatientDeviceAssociationIntent = Readonly<{ associationId: string; deviceReference: string }>
 export type PatientDeviceAssociationRecord = PatientDeviceAssociationIntent & Readonly<{
@@ -31,15 +31,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-function uuid(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value)
-    && Boolean(normalizeUuid(value))
-}
-
 const prefix = 'urn:uuid:'
-function deviceUrn(value: unknown): value is string {
-  return typeof value === 'string' && value.startsWith(prefix) && uuid(value.slice(prefix.length))
-}
 
 function bundleEntries(payload: unknown): unknown[] {
   const bundle = record(payload)

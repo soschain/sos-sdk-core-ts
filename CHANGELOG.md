@@ -4,6 +4,7 @@
 ## Unreleased
 
 - Add the patient device client for available-device lookup and association lifecycle requests from both portals.
+- Share the patient device lifecycle and measurement-time attribution across runtime adapters.
 
 ## 0.8.5 - 2026-12-03
 

@@ -116,6 +116,14 @@
       "types": "./dist/patient-device-association-client.d.ts",
       "default": "./dist/patient-device-association-client.js"
     },
+    "./patient-device-association-directory": {
+      "types": "./dist/patient-device-association-directory.d.ts",
+      "default": "./dist/patient-device-association-directory.js"
+    },
+    "./patient-device-vital-signs": {
+      "types": "./dist/patient-device-vital-signs.d.ts",
+      "default": "./dist/patient-device-vital-signs.js"
+    },
     "./gateway-routing": {
       "types": "./dist/gateway-routing.d.ts",
       "default": "./dist/gateway-routing.js"
