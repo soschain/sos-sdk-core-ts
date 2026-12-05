@@ -112,6 +112,10 @@
       "types": "./dist/incident-device-client.d.ts",
       "default": "./dist/incident-device-client.js"
     },
+    "./patient-device-association-client": {
+      "types": "./dist/patient-device-association-client.d.ts",
+      "default": "./dist/patient-device-association-client.js"
+    },
     "./gateway-routing": {
       "types": "./dist/gateway-routing.d.ts",
       "default": "./dist/gateway-routing.js"

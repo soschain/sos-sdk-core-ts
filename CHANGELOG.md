@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Add the patient device client for available-device lookup and association lifecycle requests from both portals.
+
 ## 0.8.5 - 2026-12-03
 
 - Add a runtime-neutral incident-device client over the SOS capture and read
