@@ -1,10 +1,11 @@
-import { ResourceTypesFhirR4, buildFlatClaimResourceEntry } from 'fhir-data-utils-ts'
+import { ObservationStatuses, ResourceTypesFhirR4, buildFlatClaimResourceEntry } from 'fhir-data-utils-ts'
 import { ObservationClaim, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations'
 import { DeviceClaim, DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims'
 import { GatewayRouteFormats, GatewayRouteSections } from 'sos-data-utils-ts/gateway-response-contract'
 import type { RouteContext } from 'sos-data-utils-ts/gateway-transport-contract'
 import { buildTenantResourceActionPath } from './gateway-routing.js'
 import { isPatientDeviceAssociationId as uuid, isPatientDeviceReference as deviceUrn } from './patient-device-association-directory.js'
+import { validatePatientDeviceObservationWithdrawal, type PatientDeviceObservationWithdrawalReceipt, type PatientDeviceObservationWithdrawalRequest } from './patient-device-observation-withdrawal.js'
 
 export type PatientDeviceAssociationIntent = Readonly<{ associationId: string; deviceReference: string }>
 export type PatientDeviceAssociationRecord = PatientDeviceAssociationIntent & Readonly<{
@@ -13,10 +14,11 @@ export type PatientDeviceAssociationRecord = PatientDeviceAssociationIntent & Re
   effectiveFrom: string
 }>
 export type PatientDeviceCatalogueRecord = Readonly<{ deviceReference: string; name?: string; type?: string }>
+export type PatientDeviceObservationWithdrawalIntent = Omit<PatientDeviceObservationWithdrawalRequest, 'subjectReference'>
 
 type RequestOptions = Readonly<{
   method: 'GET' | 'PUT' | 'DELETE'
-  body?: PatientDeviceAssociationIntent & Readonly<{ subjectDid: string }>
+  body?: (PatientDeviceAssociationIntent | PatientDeviceObservationWithdrawalIntent) & Readonly<{ subjectDid: string }>
   signal?: AbortSignal
 }>
 export type PatientDeviceAssociationTransport = (path: string, input: RequestOptions) => Promise<Response>
@@ -37,17 +39,21 @@ const observationCursor = /^[A-Za-z0-9_-]{1,128}$/u
 
 function readObservation(resource: unknown, deviceReference: string) {
   const observation = record(resource)
-  const claims = record(record(observation?.meta)?.claims)
+  const metadata = record(observation?.meta)
+  const claims = record(metadata?.claims)
+  const versionId = metadata?.versionId
   const [id, resourceType] = [observation?.id, observation?.resourceType]
   if (resourceType !== ResourceTypesFhirR4.Observation || typeof id !== 'string' || !/^[A-Za-z0-9.-]{1,64}$/u.test(id)
     || !claims || Object.values(claims).some(value => typeof value !== 'string')
+    || (versionId !== undefined && (typeof versionId !== 'string' || !/^(0|[1-9][0-9]*)$/u.test(versionId)
+      || !Number.isSafeInteger(Number(versionId))))
     || claims[ObservationClaim.Device] !== `Device/${deviceReference.slice(prefix.length)}`) {
     throw new TypeError('The gateway returned an invalid device observation.')
   }
   const projected = projectVitalSignObservationR4(buildFlatClaimResourceEntry({
     entryId: id, resourceType, claims: claims as Record<string, string>,
   }))
-  return { ...projected, id }
+  return { ...projected, id, ...(typeof versionId === 'string' && { meta: { versionId } }) }
 }
 
 function bundleEntries(payload: unknown): unknown[] {
@@ -135,6 +141,34 @@ export function createPatientDeviceAssociationClient(
     return result
   }
 
+  async function withdrawObservations(
+    { operationId, deviceReference, observations, reason }: PatientDeviceObservationWithdrawalIntent,
+    signal?: AbortSignal,
+  ): Promise<PatientDeviceObservationWithdrawalReceipt> {
+    const subjectReference = subjectDid
+    const withdrawal = { operationId, deviceReference, subjectReference, observations, reason }
+    const selected = validatePatientDeviceObservationWithdrawal(withdrawal)
+    const receipt = record(await request(observationPath, {
+      method: 'DELETE',
+      body: { operationId, deviceReference, subjectDid, observations: selected, reason },
+      ...(signal && { signal }),
+    }))
+    const expected = selected.map(({ id, revision }) => ({
+      id, previousRevision: revision, status: ObservationStatuses.EnteredInError,
+    }))
+    const { actorReference, recordedAt, observations: withdrawn } = receipt ?? {}
+    if (!receipt || receipt.operationId !== operationId || receipt.deviceReference !== deviceReference
+      || receipt.subjectReference !== subjectReference || receipt.reason !== reason
+      || typeof actorReference !== 'string' || !actorReference.startsWith('did:web:')
+      || typeof recordedAt !== 'string' || !Number.isFinite(Date.parse(recordedAt))
+      || !Array.isArray(withdrawn) || withdrawn.length !== expected.length
+      || !expected.every(({ id, previousRevision, status }, index) => {
+        const item = record(withdrawn[index])
+        return item !== undefined && item.id === id && item.previousRevision === previousRevision && item.status === status
+      })) throw new TypeError('The gateway returned an invalid device observation withdrawal receipt.')
+    return { operationId, deviceReference, subjectReference, reason, actorReference, recordedAt, observations: expected }
+  }
+
   return {
     async list(signal?: AbortSignal): Promise<PatientDeviceAssociationRecord[]> {
       const associations = (await readEntries(false, signal)).map(resource => readAssociation(resource, subjectDid))
@@ -143,6 +177,7 @@ export function createPatientDeviceAssociationClient(
       }
       return associations
     },
+    withdrawObservations,
     async listAvailable(signal?: AbortSignal): Promise<PatientDeviceCatalogueRecord[]> {
       return (await readEntries(true, signal)).map(readDevice)
     },

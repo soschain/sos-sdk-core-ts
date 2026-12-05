@@ -1,4 +1,4 @@
-// Flow contract: both portal BFFs use one patient-scoped client for device assignments and pages of device observations.
+// Flow contract: both portal BFFs use one patient-scoped client for device assignments, versioned observation pages and exact audited withdrawals.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DeviceClaim, DeviceUseStatementClaim as association } from 'fhir-data-utils-ts/claims'
@@ -82,18 +82,19 @@ test('reads an exact device page and refuses an off-route continuation or anothe
     subjectReference: `Patient/${associationId}`, deviceReference: source,
     readings: [{ kind: 'temperature', value: 38, measuredAt: effectiveFrom, entryId: associationId }],
   })
-  const response = (url, graph = observation) => ({
+  const response = (url, graph = observation, versionId) => ({
     resourceType: 'Bundle', type: 'searchset',
-    entry: [{ resource: { id: associationId, resourceType: 'Observation', meta: { claims: graph.primary.claims } } }],
+    entry: [{ resource: { id: associationId, resourceType: 'Observation', meta: { versionId, claims: graph.primary.claims } } }],
     ...(url && { link: [{ relation: 'next', url }] }),
   })
   const replies = [
-    response(`${observationPath}?${query}&after=${next}`), response(),
+    response(`${observationPath}?${query}&after=${next}`, observation, '0'), response(),
     response(`https://foreign.example${observationPath}?${query}&after=${next}`),
     response(undefined, normalizeVitalSignDeviceBatch({
       subjectReference: `Patient/${associationId}`, deviceReference: `Device/${associationId}`,
       readings: [{ kind: 'temperature', value: 38, measuredAt: effectiveFrom, entryId: associationId }],
     })[0]),
+    response(undefined, observation, '-1'),
   ]
   const calls = []
   const client = createPatientDeviceAssociationClient(context, async url => {
@@ -104,8 +105,44 @@ test('reads an exact device page and refuses an off-route continuation or anothe
   assert.equal(page.next, next)
   assert.deepEqual(page.observations[0].device, { reference: source })
   assert.equal(page.observations[0].valueQuantity.value, 38)
-  assert.equal((await client.readObservationPage({ deviceReference, after: next })).next, undefined)
+  assert.deepEqual(page.observations[0].meta, { versionId: '0' })
+  const legacy = await client.readObservationPage({ deviceReference, after: next })
+  assert.equal(legacy.next, undefined)
+  assert.equal(legacy.observations[0].meta, undefined)
   assert.deepEqual(calls, [`${observationPath}?${query}`, `${observationPath}?${query}&after=${next}`])
   await assert.rejects(client.readObservationPage({ deviceReference }), /continuation/u)
   await assert.rejects(client.readObservationPage({ deviceReference }), /device observation/u)
+  await assert.rejects(client.readObservationPage({ deviceReference }), /device observation/u)
+})
+
+test('submits the exact observation revisions and rejects a receipt for another patient or selection', async () => {
+  const selection = {
+    operationId: example.organizationScopedResources.serviceUuid, deviceReference, reason: 'incorrect-patient',
+    observations: [{ id: associationId, revision: 0 }],
+  }
+  const receipt = {
+    ...selection, subjectReference: subjectDid, actorReference: example.didWeb, recordedAt: effectiveFrom,
+    observations: [{ id: associationId, previousRevision: 0, status: 'entered-in-error' }],
+  }
+  const replies = [
+    Response.json(receipt),
+    Response.json({ ...receipt, subjectReference: example.subjectCardProviders.animalIndexDid }),
+    Response.json({ ...receipt, observations: [{ ...receipt.observations[0], previousRevision: 1 }] }),
+    new Response(null, { status: 409 }),
+  ]
+  const calls = []
+  const client = createPatientDeviceAssociationClient(context, async (url, options) => {
+    calls.push({ url, ...options })
+    return replies.shift()
+  })
+  assert.deepEqual(await client.withdrawObservations({ ...selection, subjectDid: example.subjectCardProviders.animalIndexDid }), receipt)
+  assert.deepEqual(calls[0], {
+    url: path.replace('DeviceUseStatement/_association', 'Observation/_patient-device'),
+    method: 'DELETE', body: { ...selection, subjectDid },
+  })
+  await assert.rejects(client.withdrawObservations(selection), /withdrawal receipt/u)
+  await assert.rejects(client.withdrawObservations(selection), /withdrawal receipt/u)
+  await assert.rejects(client.withdrawObservations(selection), { status: 409 })
+  await assert.rejects(client.withdrawObservations({ ...selection, observations: [] }), /select distinct device observations/iu)
+  assert.equal(calls.length, 4)
 })

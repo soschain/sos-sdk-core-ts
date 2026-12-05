@@ -50,7 +50,7 @@ const withdrawalEligible = new Set<ObservationStatus>([
   ObservationStatuses.Amended, ObservationStatuses.Corrected,
 ]);
 
-function observationSelection(input: PatientDeviceObservationWithdrawalRequest) {
+export function validatePatientDeviceObservationWithdrawal(input: PatientDeviceObservationWithdrawalRequest) {
   if (!isPatientDeviceAssociationId(input.operationId) || !isPatientDeviceReference(input.deviceReference)
     || typeof input.subjectReference !== 'string' || !input.subjectReference
     || input.subjectReference !== input.subjectReference.trim()
@@ -67,7 +67,7 @@ function observationSelection(input: PatientDeviceObservationWithdrawalRequest) 
 export function createPatientDeviceObservationWithdrawal({ authorize, transact, now = () => new Date() }: WithdrawalOptions) {
   return {
     async withdraw(input: PatientDeviceObservationWithdrawalRequest): Promise<PatientDeviceObservationWithdrawalReceipt> {
-      const selected = observationSelection(input);
+      const selected = validatePatientDeviceObservationWithdrawal(input);
       const { operationId, subjectReference, deviceReference, reason } = input;
       return transact(async transaction => {
         const actorReference = await authorize(transaction, { subjectReference, deviceReference });
