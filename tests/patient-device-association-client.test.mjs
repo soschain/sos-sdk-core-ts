@@ -1,7 +1,8 @@
-// Flow contract: both portal BFFs list, associate and disassociate through the same patient-scoped client.
+// Flow contract: both portal BFFs use one patient-scoped client for device assignments and pages of device observations.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DeviceClaim, DeviceUseStatementClaim as association } from 'fhir-data-utils-ts/claims'
+import { normalizeVitalSignDeviceBatch } from 'fhir-data-utils-ts/vital-sign-observations'
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy'
 import { createPatientDeviceAssociationClient } from '../dist/patient-device-association-client.js'
 
@@ -70,4 +71,41 @@ test('rejects routing syntax before the transport can send a request', () => {
   const transport = () => assert.fail('transport should not run with invalid routing')
   assert.throws(() => createPatientDeviceAssociationClient({ ...context, tenantId: undefined }, transport), /provider route/iu)
   assert.throws(() => createPatientDeviceAssociationClient({ ...context, tenantId: '../../other' }, transport), /provider route/iu)
+})
+
+test('reads an exact device page and refuses an off-route continuation or another device', async () => {
+  const observationPath = path.replace('DeviceUseStatement/_association', 'Observation/_patient-device')
+  const query = new URLSearchParams({ subjectDid, deviceReference })
+  const next = example.resourceUuid
+  const source = `Device/${deviceId}`
+  const [observation] = normalizeVitalSignDeviceBatch({
+    subjectReference: `Patient/${associationId}`, deviceReference: source,
+    readings: [{ kind: 'temperature', value: 38, measuredAt: effectiveFrom, entryId: associationId }],
+  })
+  const response = (url, graph = observation) => ({
+    resourceType: 'Bundle', type: 'searchset',
+    entry: [{ resource: { id: associationId, resourceType: 'Observation', meta: { claims: graph.primary.claims } } }],
+    ...(url && { link: [{ relation: 'next', url }] }),
+  })
+  const replies = [
+    response(`${observationPath}?${query}&after=${next}`), response(),
+    response(`https://foreign.example${observationPath}?${query}&after=${next}`),
+    response(undefined, normalizeVitalSignDeviceBatch({
+      subjectReference: `Patient/${associationId}`, deviceReference: `Device/${associationId}`,
+      readings: [{ kind: 'temperature', value: 38, measuredAt: effectiveFrom, entryId: associationId }],
+    })[0]),
+  ]
+  const calls = []
+  const client = createPatientDeviceAssociationClient(context, async url => {
+    calls.push(url)
+    return Response.json(replies.shift())
+  })
+  const page = await client.readObservationPage({ deviceReference })
+  assert.equal(page.next, next)
+  assert.deepEqual(page.observations[0].device, { reference: source })
+  assert.equal(page.observations[0].valueQuantity.value, 38)
+  assert.equal((await client.readObservationPage({ deviceReference, after: next })).next, undefined)
+  assert.deepEqual(calls, [`${observationPath}?${query}`, `${observationPath}?${query}&after=${next}`])
+  await assert.rejects(client.readObservationPage({ deviceReference }), /continuation/u)
+  await assert.rejects(client.readObservationPage({ deviceReference }), /device observation/u)
 })

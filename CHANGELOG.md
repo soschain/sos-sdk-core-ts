@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Read a patient device’s Observation pages from the Gateway and validate device identity and pagination before returning native FHIR resources.
+
 - Add the patient device client for available-device lookup and association lifecycle requests from both portals.
 - Share the patient device lifecycle and measurement-time attribution across runtime adapters.
 - Authorize an atomic withdrawal of selected device observations for the exact patient and retain the recorded measurements and correction history.

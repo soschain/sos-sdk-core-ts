@@ -1,4 +1,5 @@
-import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts'
+import { ResourceTypesFhirR4, buildFlatClaimResourceEntry } from 'fhir-data-utils-ts'
+import { ObservationClaim, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations'
 import { DeviceClaim, DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims'
 import { GatewayRouteFormats, GatewayRouteSections } from 'sos-data-utils-ts/gateway-response-contract'
 import type { RouteContext } from 'sos-data-utils-ts/gateway-transport-contract'
@@ -32,6 +33,22 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 const prefix = 'urn:uuid:'
+const observationCursor = /^[A-Za-z0-9_-]{1,128}$/u
+
+function readObservation(resource: unknown, deviceReference: string) {
+  const observation = record(resource)
+  const claims = record(record(observation?.meta)?.claims)
+  const [id, resourceType] = [observation?.id, observation?.resourceType]
+  if (resourceType !== ResourceTypesFhirR4.Observation || typeof id !== 'string' || !/^[A-Za-z0-9.-]{1,64}$/u.test(id)
+    || !claims || Object.values(claims).some(value => typeof value !== 'string')
+    || claims[ObservationClaim.Device] !== `Device/${deviceReference.slice(prefix.length)}`) {
+    throw new TypeError('The gateway returned an invalid device observation.')
+  }
+  const projected = projectVitalSignObservationR4(buildFlatClaimResourceEntry({
+    entryId: id, resourceType, claims: claims as Record<string, string>,
+  }))
+  return { ...projected, id }
+}
 
 function bundleEntries(payload: unknown): unknown[] {
   const bundle = record(payload)
@@ -88,6 +105,11 @@ export function createPatientDeviceAssociationClient(
     format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.DeviceUseStatement, action: '_association',
   })
 
+  const observationPath = buildTenantResourceActionPath({
+    tenantId, jurisdiction, sector, version: 'v1', section: GatewayRouteSections.Individual,
+    format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.Observation, action: '_patient-device',
+  })
+
   async function request(url: string, options: RequestOptions): Promise<unknown> {
     const result = await transport(url, options)
     if (result.status !== 200) throw new PatientDeviceAssociationResponseError(result.status)
@@ -123,6 +145,32 @@ export function createPatientDeviceAssociationClient(
     },
     async listAvailable(signal?: AbortSignal): Promise<PatientDeviceCatalogueRecord[]> {
       return (await readEntries(true, signal)).map(readDevice)
+    },
+    async readObservationPage({ deviceReference, after }: Readonly<{ deviceReference: string; after?: string }>, signal?: AbortSignal) {
+      if (!deviceUrn(deviceReference) || (after !== undefined && !observationCursor.test(after))) {
+        throw new TypeError('A valid observation device and cursor are required.')
+      }
+      const query = new URLSearchParams({ subjectDid, deviceReference })
+      if (after) query.set('after', after)
+      const bundle = record(await request(`${observationPath}?${query}`, { method: 'GET', ...(signal && { signal }) }))
+      if (bundle?.resourceType !== ResourceTypesFhirR4.Bundle || bundle.type !== 'searchset'
+        || !Array.isArray(bundle.entry) || bundle.entry.length > 100) {
+        throw new TypeError('The gateway returned an invalid device observation page.')
+      }
+      const observations = bundle.entry.map(entry => readObservation(record(entry)?.resource, deviceReference))
+      if (bundle.link === undefined) return { observations, next: undefined }
+      const [link] = Array.isArray(bundle.link) && bundle.link.length === 1 ? bundle.link : []
+      const url = record(link)?.url
+      if (record(link)?.relation !== 'next' || typeof url !== 'string' || !url.startsWith(`${observationPath}?`)) {
+        throw new TypeError('The gateway returned an invalid device observation continuation.')
+      }
+      const nextQuery = new URLSearchParams(url.slice(observationPath.length + 1))
+      const next = nextQuery.get('after')
+      if (Array.from(nextQuery.keys()).length !== 3 || nextQuery.get('subjectDid') !== subjectDid
+        || nextQuery.get('deviceReference') !== deviceReference || !next || !observationCursor.test(next) || next === after) {
+        throw new TypeError('The gateway returned an invalid device observation continuation.')
+      }
+      return { observations, next }
     },
     associate: (intent: PatientDeviceAssociationIntent, signal?: AbortSignal) => mutate('PUT', intent, signal),
     disassociate: (intent: PatientDeviceAssociationIntent, signal?: AbortSignal) => mutate('DELETE', intent, signal),
