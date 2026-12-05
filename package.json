@@ -124,6 +124,10 @@
       "types": "./dist/patient-device-vital-signs.d.ts",
       "default": "./dist/patient-device-vital-signs.js"
     },
+    "./patient-device-observation-withdrawal": {
+      "types": "./dist/patient-device-observation-withdrawal.d.ts",
+      "default": "./dist/patient-device-observation-withdrawal.js"
+    },
     "./gateway-routing": {
       "types": "./dist/gateway-routing.d.ts",
       "default": "./dist/gateway-routing.js"
