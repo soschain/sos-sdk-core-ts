@@ -39,6 +39,14 @@ const prefix = 'urn:uuid:'
 const observationCursor = /^[A-Za-z0-9_-]{1,128}$/u
 const monitoringCursor = /^[A-Za-z0-9_-]{43}$/u
 
+function readObservationDefinitionUrl(headers: Headers): string | undefined {
+  const header = headers.get('link')
+  const href = header && /^<([^<>\s]+)>;\s*rel="describedby"$/u.exec(header)?.[1]
+  if (!href || !URL.canParse(href)) return undefined
+  const url = new URL(href)
+  return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash ? url.href : undefined
+}
+
 function readMonitoringNotice(resource: unknown, subjectDid: string) {
   const notice = record(resource)
   const claims = record(record(notice?.meta)?.claims)
@@ -144,10 +152,14 @@ export function createPatientDeviceAssociationClient(
     format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.Communication, action: '_patient-device-monitoring',
   })
 
-  async function request(url: string, options: RequestOptions): Promise<unknown> {
+  async function requestResponse(url: string, options: RequestOptions): Promise<Response> {
     const result = await transport(url, options)
     if (result.status !== 200) throw new PatientDeviceAssociationResponseError(result.status)
-    return result.json()
+    return result
+  }
+
+  async function request(url: string, options: RequestOptions): Promise<unknown> {
+    return (await requestResponse(url, options)).json()
   }
 
   async function readEntries(available: boolean, signal?: AbortSignal) {
@@ -159,13 +171,14 @@ export function createPatientDeviceAssociationClient(
   async function readSearchPage(pagePath: string, query: URLSearchParams, after: string | undefined, validCursor: (value: string) => boolean, signal?: AbortSignal) {
     const filters = [...query.entries()]
     if (after) query.set('after', after)
-    const bundle = record(await request(`${pagePath}?${query}`, { method: 'GET', ...(signal && { signal }) }))
+    const response = await requestResponse(`${pagePath}?${query}`, { method: 'GET', ...(signal && { signal }) })
+    const bundle = record(await response.json())
     if (bundle?.resourceType !== ResourceTypesFhirR4.Bundle || bundle.type !== 'searchset'
       || !Array.isArray(bundle.entry) || bundle.entry.length > 100) {
       throw new TypeError('The gateway returned an invalid device observation page.')
     }
     const entries = bundle.entry.map(entry => record(entry)?.resource)
-    if (bundle.link === undefined) return { entries, next: undefined }
+    if (bundle.link === undefined) return { entries, next: undefined, headers: response.headers }
     const [link] = Array.isArray(bundle.link) && bundle.link.length === 1 ? bundle.link : []
     const url = record(link)?.url
     if (record(link)?.relation !== 'next' || typeof url !== 'string' || !url.startsWith(`${pagePath}?`)) {
@@ -177,7 +190,7 @@ export function createPatientDeviceAssociationClient(
       || !next || !validCursor(next) || next === after) {
       throw new TypeError('The gateway returned an invalid device observation continuation.')
     }
-    return { entries, next }
+    return { entries, next, headers: response.headers }
   }
 
   async function mutate(method: 'PUT' | 'DELETE', intent: PatientDeviceAssociationIntent, signal?: AbortSignal) {
@@ -247,7 +260,9 @@ export function createPatientDeviceAssociationClient(
         throw new TypeError('A valid observation device and cursor are required.')
       }
       const page = await readSearchPage(observationPath, new URLSearchParams({ subjectDid, deviceReference }), after, cursor => observationCursor.test(cursor), signal)
-      return { observations: page.entries.map(entry => readObservation(entry, deviceReference)), next: page.next }
+      const observationDefinitionUrl = readObservationDefinitionUrl(page.headers)
+      return { observations: page.entries.map(entry => readObservation(entry, deviceReference)), next: page.next,
+        ...(observationDefinitionUrl && { observationDefinitionUrl }) }
     },
     async listMonitoringNotices(after?: string, signal?: AbortSignal) {
       if (after !== undefined && !monitoringCursor.test(after)) throw new TypeError('A valid monitoring cursor is required.')

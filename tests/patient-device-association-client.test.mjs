@@ -1,4 +1,4 @@
-// Flow contract: both portal BFFs use one patient-scoped client for device assignments, retained reading sources, versioned observation pages and exact audited withdrawals. Monitoring pages are bound to the selected patient, provider and controller transport.
+// Flow contract: both portal BFFs use one patient-scoped client for device assignments, retained reading sources, versioned observation pages and exact audited withdrawals. Monitoring pages are bound to the selected patient, provider and controller transport. Device pages expose only safe HTTPS capability links.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CommunicationClaim as communication, DeviceClaim, DeviceUseStatementClaim as association } from 'fhir-data-utils-ts/claims'
@@ -149,6 +149,28 @@ test('reads an exact device page and refuses an off-route continuation or anothe
   await assert.rejects(client.readObservationPage({ deviceReference }), /continuation/u)
   await assert.rejects(client.readObservationPage({ deviceReference }), /device observation/u)
   await assert.rejects(client.readObservationPage({ deviceReference }), /device observation/u)
+})
+
+test('preserves the public capability link on an exact device page without fetching it', async () => {
+  const href = 'https://manufacturer.example/monitoring/version-2.json'
+  const replies = [
+    `<${href}>; rel="describedby"`,
+    '<https://account:credential@manufacturer.example/description>; rel="describedby"',
+    '<http://manufacturer.example/description>; rel="describedby"',
+    `<${href}>; rel="alternate"`,
+    undefined,
+  ]
+  const client = createPatientDeviceAssociationClient(context, async () => {
+    const link = replies.shift()
+    return Response.json({ resourceType: 'Bundle', type: 'searchset', entry: [] },
+      link ? { headers: { Link: link } } : undefined)
+  })
+  assert.deepEqual(await client.readObservationPage({ deviceReference }), {
+    observations: [], next: undefined, observationDefinitionUrl: href,
+  })
+  for (let index = 0; index < 4; index++) {
+    assert.deepEqual(await client.readObservationPage({ deviceReference }), { observations: [], next: undefined })
+  }
 })
 
 test('follows retained reading sources only on the selected patient and provider', async () => {
