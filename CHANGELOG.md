@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+## 0.8.6 - 2026-12-06
+
 - Pin the published SOS Data 0.8.10 contract for the patient device lifecycle.
 - Preserve the registered HTTPS capability description link on patient device observation pages.
 - Read patient-scoped monitoring Communications and validate their pagination against the same Gateway route.
