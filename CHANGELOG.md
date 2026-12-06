@@ -3,6 +3,22 @@
 
 ## Unreleased
 
+- Pin the published SOS Data 0.8.10 contract for the patient device lifecycle.
+- Preserve the registered HTTPS capability description link on patient device observation pages.
+- Read patient-scoped monitoring Communications and validate their pagination against the same Gateway route.
+
+- Discover devices with retained readings and bind each continuation to the same patient, source query and Gateway route.
+- Serialize each device's assignment through the equipment owner's reservation store, with exact index binding and protection against retries of closed assignments.
+
+- Check the verified equipment owner against the assignment inside the lifecycle transaction before an association retry or removal.
+- Retain the responsible organization with device assignments and preserve it across retries, removal and handover.
+- Read a patient device’s Observation pages from the Gateway and validate device identity and pagination before returning native FHIR resources.
+- Preserve Observation revisions and submit patient-scoped withdrawal commands with exact receipt validation.
+
+- Add the patient device client for available-device lookup and association lifecycle requests from both portals.
+- Share the patient device lifecycle and measurement-time attribution across runtime adapters.
+- Authorize an atomic withdrawal of selected device observations for the exact patient and retain the recorded measurements and correction history.
+
 ## 0.8.5 - 2026-12-03
 
 - Add a runtime-neutral incident-device client over the SOS capture and read

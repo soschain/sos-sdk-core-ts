@@ -112,6 +112,22 @@
       "types": "./dist/incident-device-client.d.ts",
       "default": "./dist/incident-device-client.js"
     },
+    "./patient-device-association-client": {
+      "types": "./dist/patient-device-association-client.d.ts",
+      "default": "./dist/patient-device-association-client.js"
+    },
+    "./patient-device-association-directory": {
+      "types": "./dist/patient-device-association-directory.d.ts",
+      "default": "./dist/patient-device-association-directory.js"
+    },
+    "./patient-device-vital-signs": {
+      "types": "./dist/patient-device-vital-signs.d.ts",
+      "default": "./dist/patient-device-vital-signs.js"
+    },
+    "./patient-device-observation-withdrawal": {
+      "types": "./dist/patient-device-observation-withdrawal.d.ts",
+      "default": "./dist/patient-device-observation-withdrawal.js"
+    },
     "./gateway-routing": {
       "types": "./dist/gateway-routing.d.ts",
       "default": "./dist/gateway-routing.js"
@@ -158,7 +174,7 @@
     "@noble/post-quantum": "0.7.1",
     "antifraud-data-utils-ts": "0.4.0",
     "fhir-data-utils-ts": "0.8.2",
-    "sos-data-utils-ts": "0.8.9"
+    "sos-data-utils-ts": "0.8.10"
   },
   "devDependencies": {
     "@types/node": "^22.5.0",
