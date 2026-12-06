@@ -3,6 +3,7 @@
 
 ## Unreleased
 
+- Retain the responsible organization with device assignments and preserve it across retries, removal and handover.
 - Read a patient device’s Observation pages from the Gateway and validate device identity and pagination before returning native FHIR resources.
 - Preserve Observation revisions and submit patient-scoped withdrawal commands with exact receipt validation.
 

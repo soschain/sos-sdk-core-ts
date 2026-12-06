@@ -3,7 +3,13 @@ import { ManagerError } from './manager-error.js';
 import { buildMobilityDeviceLink, type MobilityDeviceLink } from 'sos-data-utils-ts/location-proximity';
 
 export type PatientDeviceAssociationTarget = Readonly<{ kind: 'person' | 'animal'; reference: string }>;
-type AssociationIntent = Readonly<{ id: string; deviceReference: string; target: PatientDeviceAssociationTarget }>;
+type AssociationIntent = Readonly<{
+  id: string;
+  deviceReference: string;
+  target: PatientDeviceAssociationTarget;
+  /** Organization responsible when the assignment began, or null for explicitly personal equipment. */
+  ownerOrganizationDid?: string | null;
+}>;
 export type PatientDeviceAssociation = MobilityDeviceLink & AssociationIntent;
 
 type DeviceAssociationState = readonly PatientDeviceAssociation[];
@@ -42,6 +48,10 @@ function validateIntent(intent: AssociationIntent): void {
     || (intent.target.kind !== 'person' && intent.target.kind !== 'animal')
     || !intent.target.reference || intent.target.reference !== intent.target.reference.trim()) {
     throw new TypeError('An association ID and verified patient reference are required.');
+  }
+  if (intent.ownerOrganizationDid != null && (typeof intent.ownerOrganizationDid !== 'string'
+    || !/^did:web:[^\s/?#*]{1,1015}$/u.test(intent.ownerOrganizationDid))) {
+    throw new TypeError('An organization did:web is required for organization equipment.');
   }
 }
 

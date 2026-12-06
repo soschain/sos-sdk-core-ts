@@ -10,8 +10,10 @@ test('hands a device over between patients without changing the destination of a
   const deviceReference = `urn:uuid:${example.wearableUuid}`
   const person = { kind: 'person', reference: example.subjectCardProviders.humanIndexDid }
   const animal = { kind: 'animal', reference: example.subjectCardProviders.animalIndexDid }
-  const first = { id: example.resourceUuid, deviceReference, target: person }
-  const second = { id: example.organizationScopedResources.scheduleUuid, deviceReference, target: animal }
+  const previousOwner = `${example.didWeb}:prior-organization`
+  const nextOwner = `${example.didWeb}:next-organization`
+  const first = { id: example.resourceUuid, deviceReference, target: person, ownerOrganizationDid: previousOwner }
+  const second = { id: example.organizationScopedResources.scheduleUuid, deviceReference, target: animal, ownerOrganizationDid: nextOwner }
   const start = example.organizationScopedResources.slotStart
   const handover = example.organizationScopedResources.slotEnd
   let assigned = [], now = new Date(start)
@@ -30,7 +32,9 @@ test('hands a device over between patients without changing the destination of a
       ? `Patient/${example.resourceUuid}` : `Patient/${example.organizationScopedResources.scheduleUuid}`,
   })
   assert.equal(await directory.isAssigned(deviceReference), false)
+  await assert.rejects(directory.associate({ ...first, ownerOrganizationDid: 'invalid' }), /organization/i)
   await directory.associate(first)
+  assert.equal((await directory.associate({ ...first, ownerOrganizationDid: nextOwner })).ownerOrganizationDid, previousOwner)
   await assert.rejects(directory.associate(second), { code: 'conflict' })
   now = new Date(handover)
   await directory.disassociate(first)
@@ -39,6 +43,7 @@ test('hands a device over between patients without changing the destination of a
   const late = await vitals.project(device, { kind: 'heart-rate', measuredAt: start,
     entryId: example.organizationScopedResources.serviceUuid, value: 80 })
   assert.deepEqual(late.association.target, person)
+  assert.equal(late.association.ownerOrganizationDid, previousOwner)
   assert.equal(late.observation.primary.claims[ObservationClaim.Device], `Device/${example.wearableUuid}`)
   assert.equal(late.observation.primary.claims[ObservationClaim.Subject], `Patient/${example.resourceUuid}`)
   assert.deepEqual((await directory.listActive(animal)).map(link => link.id), [second.id])
