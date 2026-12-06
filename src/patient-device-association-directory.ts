@@ -64,6 +64,64 @@ function requireExpectedOwner(assignment: PatientDeviceAssociation, intent: Asso
   }
 }
 
+export type EquipmentAssignment = Readonly<{ indexDid: string; associationId: string }>;
+export type EquipmentAssignmentRecord = EquipmentAssignment & Readonly<{ released?: true }>;
+export type EquipmentAssignmentStore = Readonly<{
+  read(deviceReference: string): Promise<readonly EquipmentAssignmentRecord[]>;
+  transact(
+    deviceReference: string,
+    update: (current: readonly EquipmentAssignmentRecord[]) => readonly EquipmentAssignmentRecord[],
+  ): Promise<void>;
+}>;
+
+/** Use the equipment owner's store to serialize assignments across patient indexes. */
+export class EquipmentAssignmentDirectory {
+  constructor(private readonly store: EquipmentAssignmentStore) {}
+
+  async isReserved(deviceReference: string): Promise<boolean> {
+    validateDevice(deviceReference);
+    const latest = (await this.store.read(deviceReference)).at(-1);
+    return latest !== undefined && latest.released === undefined;
+  }
+
+  async reserve(deviceReference: string, assignment: EquipmentAssignment): Promise<void> {
+    await this.update(deviceReference, assignment, (current, existing) => {
+      const latest = current.at(-1);
+      if (existing?.released || (!existing && latest && !latest.released)) {
+        throw new ManagerError('The equipment reservation is closed or the device is in use.', IssueType.Conflict);
+      }
+      return existing ? current : [...current, { indexDid: assignment.indexDid, associationId: assignment.associationId }];
+    });
+  }
+
+  async release(deviceReference: string, assignment: EquipmentAssignment): Promise<void> {
+    await this.update(deviceReference, assignment, (current, existing) => {
+      if (!existing) throw new ManagerError('The equipment reservation was not found.', IssueType.NotFound);
+      if (existing.released) return current;
+      return current.map(record => record === existing ? { ...record, released: true } : record);
+    });
+  }
+
+  private async update(
+    deviceReference: string,
+    { indexDid, associationId }: EquipmentAssignment,
+    operation: (current: readonly EquipmentAssignmentRecord[], existing?: EquipmentAssignmentRecord) => readonly EquipmentAssignmentRecord[],
+  ): Promise<void> {
+    validateDevice(deviceReference);
+    if (!isPatientDeviceAssociationId(associationId) || typeof indexDid !== 'string'
+      || !/^did:web:[^\s/?#*]{1,1015}$/u.test(indexDid)) {
+      throw new TypeError('An association ID and verified patient index DID are required.');
+    }
+    await this.store.transact(deviceReference, current => {
+      const existing = current.find(record => record.associationId === associationId);
+      if (existing && existing.indexDid !== indexDid) {
+        throw new ManagerError('The equipment reservation belongs to a different patient index.', IssueType.Forbidden);
+      }
+      return operation(current, existing);
+    });
+  }
+}
+
 /** Lifecycle for a registered device and an already-authorized patient. */
 export class PatientDeviceAssociationDirectory {
   constructor(

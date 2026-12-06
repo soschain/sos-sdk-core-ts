@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Serialize each device's assignment through the equipment owner's reservation store, with exact index binding and protection against retries of closed assignments.
+
 - Check the verified equipment owner against the assignment inside the lifecycle transaction before an association retry or removal.
 - Retain the responsible organization with device assignments and preserve it across retries, removal and handover.
 - Read a patient device’s Observation pages from the Gateway and validate device identity and pagination before returning native FHIR resources.
