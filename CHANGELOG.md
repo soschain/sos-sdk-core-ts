@@ -3,6 +3,7 @@
 
 ## Unreleased
 
+- Discover devices with retained readings and bind each continuation to the same patient, source query and Gateway route.
 - Serialize each device's assignment through the equipment owner's reservation store, with exact index binding and protection against retries of closed assignments.
 
 - Check the verified equipment owner against the assignment inside the lifecycle transaction before an association retry or removal.

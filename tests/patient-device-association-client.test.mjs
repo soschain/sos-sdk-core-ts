@@ -1,4 +1,4 @@
-// Flow contract: both portal BFFs use one patient-scoped client for device assignments, versioned observation pages and exact audited withdrawals.
+// Flow contract: both portal BFFs use one patient-scoped client for device assignments, retained reading sources, versioned observation pages and exact audited withdrawals.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DeviceClaim, DeviceUseStatementClaim as association } from 'fhir-data-utils-ts/claims'
@@ -113,6 +113,28 @@ test('reads an exact device page and refuses an off-route continuation or anothe
   await assert.rejects(client.readObservationPage({ deviceReference }), /continuation/u)
   await assert.rejects(client.readObservationPage({ deviceReference }), /device observation/u)
   await assert.rejects(client.readObservationPage({ deviceReference }), /device observation/u)
+})
+
+test('follows retained reading sources only on the selected patient and provider', async () => {
+  const observationPath = path.replace('DeviceUseStatement/_association', 'Observation/_patient-device')
+  const sources = `${observationPath}?${new URLSearchParams({ subjectDid, sources: 'true' })}`
+  const page = (next, entries = []) => Response.json({ resourceType: 'Bundle', type: 'searchset', entry: entries,
+    ...(next && { link: [{ relation: 'next', url: next }] }) })
+  const source = { resource: { resourceType: 'Device', id: deviceId, meta: { claims: { [DeviceClaim.Identifier]: deviceReference } } } }
+  const replies = [page(`${sources}&after=${deviceId}`, [source]), page(undefined),
+    page(`${observationPath}?${new URLSearchParams({ subjectDid, deviceReference, after: deviceId })}`),
+    page(`${sources}&after=${deviceId}`), page(undefined, [source, source])]
+  const calls = []
+  const client = createPatientDeviceAssociationClient(context, async (url, options) => {
+    calls.push({ url, ...options })
+    return replies.shift()
+  })
+  assert.deepEqual(await client.listObservationSources(), { devices: [{ deviceReference }], next: deviceId })
+  assert.deepEqual(await client.listObservationSources(deviceId), { devices: [], next: undefined })
+  assert.deepEqual(calls, [{ url: sources, method: 'GET' }, { url: `${sources}&after=${deviceId}`, method: 'GET' }])
+  await assert.rejects(client.listObservationSources(), /continuation/u)
+  await assert.rejects(client.listObservationSources(deviceId), /continuation/u)
+  await assert.rejects(client.listObservationSources(), /duplicate/u)
 })
 
 test('submits the exact observation revisions and rejects a receipt for another patient or selection', async () => {

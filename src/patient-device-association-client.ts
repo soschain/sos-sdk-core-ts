@@ -128,6 +128,30 @@ export function createPatientDeviceAssociationClient(
     return bundleEntries(await request(`${path}?${query}`, { method: 'GET', ...(signal && { signal }) }))
   }
 
+  async function readSearchPage(query: URLSearchParams, after: string | undefined, validCursor: (value: string) => boolean, signal?: AbortSignal) {
+    const filters = [...query.entries()]
+    if (after) query.set('after', after)
+    const bundle = record(await request(`${observationPath}?${query}`, { method: 'GET', ...(signal && { signal }) }))
+    if (bundle?.resourceType !== ResourceTypesFhirR4.Bundle || bundle.type !== 'searchset'
+      || !Array.isArray(bundle.entry) || bundle.entry.length > 100) {
+      throw new TypeError('The gateway returned an invalid device observation page.')
+    }
+    const entries = bundle.entry.map(entry => record(entry)?.resource)
+    if (bundle.link === undefined) return { entries, next: undefined }
+    const [link] = Array.isArray(bundle.link) && bundle.link.length === 1 ? bundle.link : []
+    const url = record(link)?.url
+    if (record(link)?.relation !== 'next' || typeof url !== 'string' || !url.startsWith(`${observationPath}?`)) {
+      throw new TypeError('The gateway returned an invalid device observation continuation.')
+    }
+    const nextQuery = new URLSearchParams(url.slice(observationPath.length + 1))
+    const next = nextQuery.get('after')
+    if (nextQuery.size !== filters.length + 1 || filters.some(([key, value]) => nextQuery.get(key) !== value)
+      || !next || !validCursor(next) || next === after) {
+      throw new TypeError('The gateway returned an invalid device observation continuation.')
+    }
+    return { entries, next }
+  }
+
   async function mutate(method: 'PUT' | 'DELETE', intent: PatientDeviceAssociationIntent, signal?: AbortSignal) {
     const { associationId, deviceReference } = intent
     if (!uuid(associationId) || !deviceUrn(deviceReference)) throw new TypeError('A device and association ID are required.')
@@ -181,31 +205,21 @@ export function createPatientDeviceAssociationClient(
     async listAvailable(signal?: AbortSignal): Promise<PatientDeviceCatalogueRecord[]> {
       return (await readEntries(true, signal)).map(readDevice)
     },
+    async listObservationSources(after?: string, signal?: AbortSignal) {
+      if (after !== undefined && !uuid(after)) throw new TypeError('A valid device source cursor is required.')
+      const page = await readSearchPage(new URLSearchParams({ subjectDid, sources: 'true' }), after, uuid, signal)
+      const devices = page.entries.map(readDevice)
+      if (new Set(devices.map(device => device.deviceReference)).size !== devices.length) {
+        throw new TypeError('The gateway returned duplicate device observation sources.')
+      }
+      return { devices, next: page.next }
+    },
     async readObservationPage({ deviceReference, after }: Readonly<{ deviceReference: string; after?: string }>, signal?: AbortSignal) {
       if (!deviceUrn(deviceReference) || (after !== undefined && !observationCursor.test(after))) {
         throw new TypeError('A valid observation device and cursor are required.')
       }
-      const query = new URLSearchParams({ subjectDid, deviceReference })
-      if (after) query.set('after', after)
-      const bundle = record(await request(`${observationPath}?${query}`, { method: 'GET', ...(signal && { signal }) }))
-      if (bundle?.resourceType !== ResourceTypesFhirR4.Bundle || bundle.type !== 'searchset'
-        || !Array.isArray(bundle.entry) || bundle.entry.length > 100) {
-        throw new TypeError('The gateway returned an invalid device observation page.')
-      }
-      const observations = bundle.entry.map(entry => readObservation(record(entry)?.resource, deviceReference))
-      if (bundle.link === undefined) return { observations, next: undefined }
-      const [link] = Array.isArray(bundle.link) && bundle.link.length === 1 ? bundle.link : []
-      const url = record(link)?.url
-      if (record(link)?.relation !== 'next' || typeof url !== 'string' || !url.startsWith(`${observationPath}?`)) {
-        throw new TypeError('The gateway returned an invalid device observation continuation.')
-      }
-      const nextQuery = new URLSearchParams(url.slice(observationPath.length + 1))
-      const next = nextQuery.get('after')
-      if (Array.from(nextQuery.keys()).length !== 3 || nextQuery.get('subjectDid') !== subjectDid
-        || nextQuery.get('deviceReference') !== deviceReference || !next || !observationCursor.test(next) || next === after) {
-        throw new TypeError('The gateway returned an invalid device observation continuation.')
-      }
-      return { observations, next }
+      const page = await readSearchPage(new URLSearchParams({ subjectDid, deviceReference }), after, cursor => observationCursor.test(cursor), signal)
+      return { observations: page.entries.map(entry => readObservation(entry, deviceReference)), next: page.next }
     },
     associate: (intent: PatientDeviceAssociationIntent, signal?: AbortSignal) => mutate('PUT', intent, signal),
     disassociate: (intent: PatientDeviceAssociationIntent, signal?: AbortSignal) => mutate('DELETE', intent, signal),
