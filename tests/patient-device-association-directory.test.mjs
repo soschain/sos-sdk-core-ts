@@ -34,10 +34,14 @@ test('hands a device over between patients without changing the destination of a
   assert.equal(await directory.isAssigned(deviceReference), false)
   await assert.rejects(directory.associate({ ...first, ownerOrganizationDid: 'invalid' }), /organization/i)
   await directory.associate(first)
-  assert.equal((await directory.associate({ ...first, ownerOrganizationDid: nextOwner })).ownerOrganizationDid, previousOwner)
+  await assert.rejects(directory.associate({ ...first, ownerOrganizationDid: nextOwner }), { code: 'forbidden' })
+  assert.equal((await directory.associate(first)).ownerOrganizationDid, previousOwner)
   await assert.rejects(directory.associate(second), { code: 'conflict' })
   now = new Date(handover)
-  await directory.disassociate(first)
+  await assert.rejects(async () => directory.disassociateOwned({ ...first, ownerOrganizationDid: nextOwner }), { code: 'forbidden' })
+  await assert.rejects(async () => directory.disassociateOwned({ ...first, ownerOrganizationDid: null }), { code: 'forbidden' })
+  await directory.disassociateOwned(first)
+  await assert.rejects(async () => directory.disassociateOwned({ ...first, ownerOrganizationDid: nextOwner }), { code: 'forbidden' })
   await directory.associate(second)
   const device = { reference: deviceReference, permittedKinds: ['heart-rate'] }
   const late = await vitals.project(device, { kind: 'heart-rate', measuredAt: start,

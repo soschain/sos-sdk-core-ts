@@ -55,6 +55,15 @@ function validateIntent(intent: AssociationIntent): void {
   }
 }
 
+function requireExpectedOwner(assignment: PatientDeviceAssociation, intent: AssociationIntent): void {
+  // Older records have no ownership snapshot and continue to use the caller's
+  // verified catalogue. An explicit null identifies a personal assignment.
+  if (intent.ownerOrganizationDid !== undefined && assignment.ownerOrganizationDid !== undefined
+    && assignment.ownerOrganizationDid !== intent.ownerOrganizationDid) {
+    throw new ManagerError('The device assignment belongs to a different equipment owner.', IssueType.Forbidden);
+  }
+}
+
 /** Lifecycle for a registered device and an already-authorized patient. */
 export class PatientDeviceAssociationDirectory {
   constructor(
@@ -68,6 +77,7 @@ export class PatientDeviceAssociationDirectory {
       const existing = state.find(record => record.id === intent.id);
       if (existing) {
         if (!sameTarget(existing.target, intent.target)) throw new ManagerError('The association ID is already in use.', IssueType.Conflict);
+        requireExpectedOwner(existing, intent);
         return { state, result: existing };
       }
       const previous = state.at(-1);
@@ -85,12 +95,18 @@ export class PatientDeviceAssociationDirectory {
     });
   }
 
+  async disassociateOwned(intent: AssociationIntent & Readonly<{ ownerOrganizationDid: string | null }>): Promise<PatientDeviceAssociation> {
+    if (intent.ownerOrganizationDid === undefined) throw new TypeError('The verified equipment owner is required.');
+    return this.disassociate(intent);
+  }
+
   async disassociate(intent: AssociationIntent): Promise<PatientDeviceAssociation> {
     validateIntent(intent);
     return this.store.transact(intent.deviceReference, state => {
       const index = state.findIndex(record => record.id === intent.id);
       const existing = state[index];
       if (!existing || !sameTarget(existing.target, intent.target)) throw new ManagerError('The association was not found.', IssueType.NotFound);
+      requireExpectedOwner(existing, intent);
       if (existing.effectiveUntil) return { state, result: existing };
       const effectiveUntil = this.clock().toISOString();
       if (effectiveUntil < existing.effectiveFrom) throw new ManagerError('The disassociation time precedes the association.', IssueType.Conflict);
