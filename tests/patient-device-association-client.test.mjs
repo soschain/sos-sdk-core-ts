@@ -1,7 +1,8 @@
-// Flow contract: both portal BFFs use one patient-scoped client for device assignments, retained reading sources, versioned observation pages and exact audited withdrawals.
+// Flow contract: both portal BFFs use one patient-scoped client for device assignments, retained reading sources, versioned observation pages and exact audited withdrawals. Monitoring pages are bound to the selected patient, provider and controller transport.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DeviceClaim, DeviceUseStatementClaim as association } from 'fhir-data-utils-ts/claims'
+import { CommunicationClaim as communication, DeviceClaim, DeviceUseStatementClaim as association } from 'fhir-data-utils-ts/claims'
+import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections'
 import { normalizeVitalSignDeviceBatch } from 'fhir-data-utils-ts/vital-sign-observations'
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy'
 import { createPatientDeviceAssociationClient } from '../dist/patient-device-association-client.js'
@@ -14,6 +15,41 @@ const associationId = example.resourceUuid
 const intent = { associationId, deviceReference }
 const effectiveFrom = example.organizationScopedResources.slotStart
 const path = `/${context.tenantId}/cds-CA-BC/v1/health-care/individual/org.hl7.fhir.api/DeviceUseStatement/_association`
+
+test('reads a monitoring Communication and rejects foreign patients or continuations', async () => {
+  const monitoringPath = path.replace('DeviceUseStatement/_association', 'Communication/_patient-device-monitoring')
+  const cursor = 'a'.repeat(43)
+  const query = new URLSearchParams({subjectDid})
+  const clinicDid = example.didWeb
+  const claims = {
+    [communication.Identifier]: `urn:uuid:${example.wearableUuid}`, [communication.Subject]: subjectDid,
+    [communication.Status]: 'completed', [communication.Sender]: clinicDid,
+    [communication.Topic]: HealthcareCoreSections.MedicalDevices.attributeValue, [communication.Sent]: effectiveFrom,
+    [communication.About]: `DeviceUseStatement/${associationId},Device/${deviceId}`,
+    [communication.ContentString]: 'Clinical monitoring started.',
+  }
+  const page = (resourceClaims, link) => ({
+    resourceType: 'Bundle', type: 'searchset',
+    entry: [{resource: {resourceType: 'Communication', id: example.wearableUuid, meta: {claims: resourceClaims}}}],
+    ...(link && {link: [{relation: 'next', url: link}]}),
+  })
+  const replies = [
+    page(claims, `${monitoringPath}?${query}&after=${cursor}`),
+    page({...claims, [communication.Subject]: example.subjectCardProviders.animalIndexDid}),
+    page(claims, `https://untrusted.example${monitoringPath}?${query}&after=${cursor}`),
+  ]
+  const calls = []
+  const client = createPatientDeviceAssociationClient(context, async (url) => {
+    calls.push(url)
+    return Response.json(replies.shift())
+  })
+  assert.deepEqual(await client.listMonitoringNotices(), {notices: [{
+    id: example.wearableUuid, clinicDid, createdAt: effectiveFrom, kind: 'monitoring-started', associationId, deviceReference,
+  }], next: cursor})
+  await assert.rejects(client.listMonitoringNotices(cursor), /monitoring communication/iu)
+  await assert.rejects(client.listMonitoringNotices(), /continuation/iu)
+  assert.deepEqual(calls, [`${monitoringPath}?${query}`, `${monitoringPath}?${query}&after=${cursor}`, `${monitoringPath}?${query}`])
+})
 
 const bundle = resource => ({ resourceType: 'Bundle', type: 'collection', entry: [{ resource }] })
 const link = (status = 'active', subject = subjectDid) => ({

@@ -1,6 +1,7 @@
 import { ObservationStatuses, ResourceTypesFhirR4, buildFlatClaimResourceEntry } from 'fhir-data-utils-ts'
 import { ObservationClaim, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations'
-import { DeviceClaim, DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims'
+import { CommunicationClaim, DeviceClaim, DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims'
+import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections'
 import { GatewayRouteFormats, GatewayRouteSections } from 'sos-data-utils-ts/gateway-response-contract'
 import type { RouteContext } from 'sos-data-utils-ts/gateway-transport-contract'
 import { buildTenantResourceActionPath } from './gateway-routing.js'
@@ -36,6 +37,29 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 const prefix = 'urn:uuid:'
 const observationCursor = /^[A-Za-z0-9_-]{1,128}$/u
+const monitoringCursor = /^[A-Za-z0-9_-]{43}$/u
+
+function readMonitoringNotice(resource: unknown, subjectDid: string) {
+  const notice = record(resource)
+  const claims = record(record(notice?.meta)?.claims)
+  const id = notice?.id
+  const clinicDid = claims?.[CommunicationClaim.Sender]
+  const createdAt = claims?.[CommunicationClaim.Sent]
+  const about = claims?.[CommunicationClaim.About]
+  const text = claims?.[CommunicationClaim.ContentString]
+  const kind = text === 'Clinical monitoring started.' ? 'monitoring-started'
+    : text === 'Clinical monitoring ended.' ? 'monitoring-ended' : undefined
+  const [, associationId, deviceId] = typeof about === 'string'
+    ? /^DeviceUseStatement\/([^,]+),Device\/([^,]+)$/u.exec(about) ?? [] : []
+  if (notice?.resourceType !== ResourceTypesFhirR4.Communication || !uuid(id)
+    || claims?.[CommunicationClaim.Identifier] !== `${prefix}${id}`
+    || claims[CommunicationClaim.Subject] !== subjectDid || claims[CommunicationClaim.Status] !== 'completed'
+    || claims[CommunicationClaim.Topic] !== HealthcareCoreSections.MedicalDevices.attributeValue
+    || typeof clinicDid !== 'string' || !/^did:web:[^\s/?#]{1,1015}$/u.test(clinicDid)
+    || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))
+    || !uuid(associationId) || !uuid(deviceId) || !kind) throw new TypeError('The gateway returned an invalid monitoring Communication.')
+  return { id, clinicDid, createdAt, associationId, deviceReference: `${prefix}${deviceId}`, kind }
+}
 
 function readObservation(resource: unknown, deviceReference: string) {
   const observation = record(resource)
@@ -115,6 +139,10 @@ export function createPatientDeviceAssociationClient(
     tenantId, jurisdiction, sector, version: 'v1', section: GatewayRouteSections.Individual,
     format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.Observation, action: '_patient-device',
   })
+  const monitoringPath = buildTenantResourceActionPath({
+    tenantId, jurisdiction, sector, version: 'v1', section: GatewayRouteSections.Individual,
+    format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.Communication, action: '_patient-device-monitoring',
+  })
 
   async function request(url: string, options: RequestOptions): Promise<unknown> {
     const result = await transport(url, options)
@@ -128,10 +156,10 @@ export function createPatientDeviceAssociationClient(
     return bundleEntries(await request(`${path}?${query}`, { method: 'GET', ...(signal && { signal }) }))
   }
 
-  async function readSearchPage(query: URLSearchParams, after: string | undefined, validCursor: (value: string) => boolean, signal?: AbortSignal) {
+  async function readSearchPage(pagePath: string, query: URLSearchParams, after: string | undefined, validCursor: (value: string) => boolean, signal?: AbortSignal) {
     const filters = [...query.entries()]
     if (after) query.set('after', after)
-    const bundle = record(await request(`${observationPath}?${query}`, { method: 'GET', ...(signal && { signal }) }))
+    const bundle = record(await request(`${pagePath}?${query}`, { method: 'GET', ...(signal && { signal }) }))
     if (bundle?.resourceType !== ResourceTypesFhirR4.Bundle || bundle.type !== 'searchset'
       || !Array.isArray(bundle.entry) || bundle.entry.length > 100) {
       throw new TypeError('The gateway returned an invalid device observation page.')
@@ -140,10 +168,10 @@ export function createPatientDeviceAssociationClient(
     if (bundle.link === undefined) return { entries, next: undefined }
     const [link] = Array.isArray(bundle.link) && bundle.link.length === 1 ? bundle.link : []
     const url = record(link)?.url
-    if (record(link)?.relation !== 'next' || typeof url !== 'string' || !url.startsWith(`${observationPath}?`)) {
+    if (record(link)?.relation !== 'next' || typeof url !== 'string' || !url.startsWith(`${pagePath}?`)) {
       throw new TypeError('The gateway returned an invalid device observation continuation.')
     }
-    const nextQuery = new URLSearchParams(url.slice(observationPath.length + 1))
+    const nextQuery = new URLSearchParams(url.slice(pagePath.length + 1))
     const next = nextQuery.get('after')
     if (nextQuery.size !== filters.length + 1 || filters.some(([key, value]) => nextQuery.get(key) !== value)
       || !next || !validCursor(next) || next === after) {
@@ -207,7 +235,7 @@ export function createPatientDeviceAssociationClient(
     },
     async listObservationSources(after?: string, signal?: AbortSignal) {
       if (after !== undefined && !uuid(after)) throw new TypeError('A valid device source cursor is required.')
-      const page = await readSearchPage(new URLSearchParams({ subjectDid, sources: 'true' }), after, uuid, signal)
+      const page = await readSearchPage(observationPath, new URLSearchParams({ subjectDid, sources: 'true' }), after, uuid, signal)
       const devices = page.entries.map(readDevice)
       if (new Set(devices.map(device => device.deviceReference)).size !== devices.length) {
         throw new TypeError('The gateway returned duplicate device observation sources.')
@@ -218,8 +246,13 @@ export function createPatientDeviceAssociationClient(
       if (!deviceUrn(deviceReference) || (after !== undefined && !observationCursor.test(after))) {
         throw new TypeError('A valid observation device and cursor are required.')
       }
-      const page = await readSearchPage(new URLSearchParams({ subjectDid, deviceReference }), after, cursor => observationCursor.test(cursor), signal)
+      const page = await readSearchPage(observationPath, new URLSearchParams({ subjectDid, deviceReference }), after, cursor => observationCursor.test(cursor), signal)
       return { observations: page.entries.map(entry => readObservation(entry, deviceReference)), next: page.next }
+    },
+    async listMonitoringNotices(after?: string, signal?: AbortSignal) {
+      if (after !== undefined && !monitoringCursor.test(after)) throw new TypeError('A valid monitoring cursor is required.')
+      const page = await readSearchPage(monitoringPath, new URLSearchParams({ subjectDid }), after, cursor => monitoringCursor.test(cursor), signal)
+      return { notices: page.entries.map(entry => readMonitoringNotice(entry, subjectDid)), next: page.next }
     },
     associate: (intent: PatientDeviceAssociationIntent, signal?: AbortSignal) => mutate('PUT', intent, signal),
     disassociate: (intent: PatientDeviceAssociationIntent, signal?: AbortSignal) => mutate('DELETE', intent, signal),

@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Read patient-scoped monitoring Communications and validate their pagination against the same Gateway route.
+
 - Discover devices with retained readings and bind each continuation to the same patient, source query and Gateway route.
 - Serialize each device's assignment through the equipment owner's reservation store, with exact index binding and protection against retries of closed assignments.
 
