@@ -46,3 +46,36 @@ test('retries the identical confirmed candidate after an uncertain publish', asy
   assert.deepEqual(await run({ operation: 'finalize' }), confirmed)
   assert.equal(published.length, 2)
 })
+
+test('lists only the author’s unfinished days and confirms a single measured reading', async () => {
+  const { listPendingDailyVitalSignDates } = await import('../dist/daily-vital-signs.js')
+  const rows = new Map()
+  const vault = {
+    async get(_collection, id) { return rows.get(id) },
+    async put(_collection, value) { rows.set(value.id, value) },
+    async query(_collection, query) { return [...rows.values()].filter(row => query.where.every(term => row[term.attribute] === term.equals)) },
+    async runTransaction(work) { return work(this) },
+  }
+  const options = authorReference => ({
+    vault, collection: 'test',
+    authorize: async () => ({
+      scopeKey: 'example', generationId: 'generation', expiresAt: Date.now() + 60_000,
+      subjectIdentifier: VITAL_SIGN_EXAMPLES.subjectReference, authorReference,
+    }),
+  })
+  const author = options('RelatedPerson/example')
+  const other = options('RelatedPerson/other')
+  const capture = localDate => ({
+    operation: 'save-session', timeZone: 'America/Vancouver', eventTiming: 'MORN', kind: 'blood-pressure',
+    localDate, readings: [{systolic: 120, diastolic: 80, measuredAt: `${localDate}T08:00:00-07:00`}],
+  })
+  const firstDay = '2026-09-27'
+  const secondDay = '2026-09-28'
+  assert.equal((await runDailyVitalSigns(author, capture(firstDay))).observations.length, 1)
+  await runDailyVitalSigns(other, capture(secondDay))
+  assert.deepEqual(await listPendingDailyVitalSignDates(author), [firstDay])
+  const final = await runDailyVitalSigns(author, {localDate:firstDay, operation:'finalize'})
+  assert.equal(final.status, 'final')
+  assert.deepEqual(await listPendingDailyVitalSignDates(author), [])
+  assert.deepEqual(await listPendingDailyVitalSignDates(other), [secondDay])
+})

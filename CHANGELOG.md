@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- List only the authorized daily vital sign draft owner’s pending dates and support one measured reading alongside existing three-reading sessions.
+
 ## 0.8.6 - 2026-12-06
 
 - Pin the published SOS Data 0.8.10 contract for the patient device lifecycle.
