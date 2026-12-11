@@ -2,6 +2,7 @@ import { CompositionAttesterModes, CompositionClaim } from 'fhir-data-utils-ts/c
 import {
   ObservationClaim,
   buildRepeatedVitalSignAverage,
+  buildVitalSignObservation,
   buildVitalSignDailyDocument,
   finalizeVitalSignDailyDocument,
   projectVitalSignObservationR4,
@@ -9,6 +10,7 @@ import {
   type VitalSignDailyDocument,
   type VitalSignEventTiming,
   type VitalSignKind,
+  type VitalSignMeasurement,
 } from 'fhir-data-utils-ts/vital-sign-observations'
 import type { IVaultRepository } from 'antifraud-data-utils-ts/vault-repository'
 import type { CompositionAttesterMode } from 'fhir-data-utils-ts/claims'
@@ -43,6 +45,30 @@ async function digest(value: string) {
 const cardKey = (input: Pick<DailyVitalSignAuthority, 'scopeKey' | 'generationId' | 'subjectIdentifier'>) =>
   digest(JSON.stringify([input.scopeKey, input.generationId, input.subjectIdentifier]))
 
+const draftKey = (key: string, authority: DailyVitalSignAuthority, date: string) =>
+  digest(JSON.stringify([key, authority.draftOwnerReference ?? authority.authorReference, date]))
+
+/** Lists dates only, with the same current authority and draft owner as a direct read. */
+export async function listPendingDailyVitalSignDates({ vault, collection, authorize }: Readonly<{
+  vault: DailyVitalSignVault
+  collection: string
+  authorize(transaction: IVaultRepository): Promise<DailyVitalSignAuthority>
+}>): Promise<readonly string[]> {
+  return vault.runTransaction(async transaction => {
+    const authority = await authorize(transaction)
+    const now = Date.now()
+    if (authority.expiresAt <= now) throw new TypeError('daily_vital_sign_authority_expired')
+    const key = await cardKey(authority)
+    const records = await transaction.query<DailyRecord>(collection, { where: [{ attribute: 'cardKey', equals: key }] })
+    const dates = await Promise.all(records.filter(record => record.expiresAt > now && record.document.status === 'preliminary')
+      .map(async record => {
+        const date = record.document.localDate
+        return record.id === await draftKey(key, authority, date) ? date : undefined
+      }))
+    return dates.filter((date): date is string => date !== undefined).sort().reverse()
+  })
+}
+
 /** Authorized draft operations use one atomic unit of work. External registration uses a frozen candidate and an idempotent publisher. */
 export async function runDailyVitalSigns(
   options: Readonly<{
@@ -53,8 +79,9 @@ export async function runDailyVitalSigns(
   }>,
   input: Readonly<Record<string, unknown>>,
 ): Promise<VitalSignDailyDocument | null> {
-  const localDate = input.localDate
-  if (typeof localDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(localDate)) throw new TypeError('daily_vital_sign_date_invalid')
+  const requestedDate = input.localDate
+  if (typeof requestedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(requestedDate)) throw new TypeError('daily_vital_sign_date_invalid')
+  const localDate: string = requestedDate
   const { operation } = input
   if (operation !== 'read' && operation !== 'save-session' && operation !== 'finalize') throw new TypeError('daily_vital_sign_operation_invalid')
   const { vault, collection, authorize, publish } = options
@@ -64,7 +91,7 @@ export async function runDailyVitalSigns(
     const authority = await authorize(transaction)
     if (authority.expiresAt <= Date.now()) throw new TypeError('daily_vital_sign_authority_expired')
     const key = await cardKey(authority)
-    const id = await digest(JSON.stringify([key, authority.draftOwnerReference ?? authority.authorReference, localDate]))
+    const id = await draftKey(key, authority, localDate)
     return { authority, key, id }
   }
   const outcome = await vault.runTransaction(async transaction => {
@@ -126,7 +153,7 @@ async function appendSession(
   if (typeof kind !== 'string' || !['blood-pressure', 'temperature', 'heart-rate', 'oxygen-saturation', 'respiratory-rate', 'body-weight'].includes(kind)
     || typeof eventTiming !== 'string' || !['MORN', 'AFT', 'EVE', 'NIGHT'].includes(eventTiming)
     || typeof timeZone !== 'string' || timeZone.length > 64
-    || !Array.isArray(readings) || readings.length !== 3) throw new TypeError('daily_vital_sign_session_invalid')
+    || !Array.isArray(readings) || ![1, 3].includes(readings.length)) throw new TypeError('daily_vital_sign_session_invalid')
   if (current && current.timeZone !== timeZone) throw new TypeError('daily_vital_sign_timezone_conflict')
   const times = readings.map(reading => {
     if (typeof reading?.measuredAt !== 'string' || !/T.+(?:Z|[+-]\d{2}:\d{2})$/u.test(reading.measuredAt)) {
@@ -135,28 +162,36 @@ async function appendSession(
     return new Date(reading.measuredAt).toISOString()
   })
   const sessionId = (await digest(JSON.stringify([authority.subjectIdentifier, authority.draftOwnerReference ?? authority.authorReference, kind, times]))).slice(0, 40)
-  const session = buildRepeatedVitalSignAverage({
-    entryId: `${sessionId}-average`,
-    subjectReference: authority.subjectIdentifier,
-    kind: kind as VitalSignKind,
-    eventTiming: eventTiming as VitalSignEventTiming,
-    readings: readings.map((reading, index) => {
-      const readingBase = { entryId: `${sessionId}-${index + 1}`, measuredAt: times[index]! }
-      return kind === 'blood-pressure'
-        ? { ...readingBase, systolic: reading.systolic, diastolic: reading.diastolic }
-        : { ...readingBase, value: reading.value, unit: reading.unit }
-    }) as readonly RepeatedVitalSignReading[],
-  })
+  const sourceReadings = readings.map((reading, index) => {
+    const readingBase = { entryId: `${sessionId}-${index + 1}`, measuredAt: times[index]! }
+    return kind === 'blood-pressure'
+      ? { ...readingBase, systolic: reading.systolic, diastolic: reading.diastolic }
+      : { ...readingBase, value: reading.value, unit: reading.unit }
+  }) as readonly RepeatedVitalSignReading[]
+  const subjectReference = authority.subjectIdentifier
+  const graphs = sourceReadings.length === 1
+    ? [buildVitalSignObservation({
+        ...sourceReadings[0], kind, eventTiming, status: 'preliminary', subjectReference,
+      } as VitalSignMeasurement)]
+    : repeatedSessionGraphs()
+  function repeatedSessionGraphs() {
+    const session = buildRepeatedVitalSignAverage({
+      entryId: `${sessionId}-average`, subjectReference, kind: kind as VitalSignKind,
+      eventTiming: eventTiming as VitalSignEventTiming, readings: sourceReadings,
+    })
+    return [...session.sourceGraphs, session.averageGraph]
+  }
   const storedSession = current?.observations.filter(graph => graph.primary.entryId.startsWith(`${sessionId}-`))
   if (current && storedSession?.length) {
     const savedEntries = storedSession.flatMap(graph => graph.entries)
     const savedByReference = new Map(savedEntries.map(entry => [entry.reference, entry.claims]))
-    const sameClaims = session.entries.every(entry => {
+    const entries = graphs.flatMap(graph => graph.entries)
+    const sameClaims = entries.every(entry => {
       const saved = savedByReference.get(entry.reference)
       const names = Object.keys(entry.claims)
       return saved && Object.keys(saved).length === names.length && names.every(name => saved[name] === entry.claims[name])
     })
-    if (savedByReference.size !== session.entries.length || !sameClaims) throw new TypeError('daily_vital_sign_session_conflict')
+    if (savedByReference.size !== entries.length || !sameClaims) throw new TypeError('daily_vital_sign_session_conflict')
     return current
   }
   if ((current?.observations.length ?? 0) >= 96) throw new TypeError('daily_vital_sign_session_limit')
@@ -167,7 +202,7 @@ async function appendSession(
     authorReference: authority.authorReference,
     localDate,
     timeZone,
-    observationGraphs: [...(current?.observations ?? []), ...session.sourceGraphs, session.averageGraph],
+    observationGraphs: [...(current?.observations ?? []), ...graphs],
   })
 }
 
