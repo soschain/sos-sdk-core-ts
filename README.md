@@ -87,6 +87,12 @@ contract for human and animal products. See
 [public-health statistics](docs/PUBLIC_HEALTH_STATISTICS.md).
 The shared scheduling and response-correlation boundary is documented in
 [FHIR scheduling interoperability](docs/FHIR_SCHEDULING_INTEROPERABILITY.md).
+
+Use `matchPatientByIdentifier` from `sos-sdk-core-ts/patient-match` for the
+exact-identifier profile of FHIR R4 `Patient/$match`. The selected provider's
+transport submits the FHIR `Parameters` and returns the decoded searchset.
+An ambiguous or partial search does not select a patient. The provider applies
+identity-discovery policy and independently authorizes access to clinical data.
 Source-to-destination care movement and subject-index projection are documented
 in [Encounter transfer projection](docs/ENCOUNTER_TRANSFER_PROJECTION.md).
 

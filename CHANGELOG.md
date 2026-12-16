@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Add the runtime-neutral FHIR R4 exact-identifier patient match flow for use over an authenticated provider transport.
+
 - List only the authorized daily vital sign draft owner’s pending dates and support one measured reading alongside existing three-reading sessions.
 
 ## 0.8.6 - 2026-12-06
