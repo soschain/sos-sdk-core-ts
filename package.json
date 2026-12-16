@@ -84,6 +84,10 @@
       "types": "./dist/fhir-scheduling.d.ts",
       "default": "./dist/fhir-scheduling.js"
     },
+    "./patient-match": {
+      "types": "./dist/patient-match.d.ts",
+      "default": "./dist/patient-match.js"
+    },
     "./bundle-changes-response": {
       "types": "./dist/bundle-changes-response.d.ts",
       "default": "./dist/bundle-changes-response.js"
