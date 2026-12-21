@@ -1,5 +1,7 @@
 # Shared SOS SDK Core
 
+See the [shared SOSChain glossary](https://github.com/soschain/sos-data-utils-ts/blob/770c3bbf009a9b1813f803a755787346294ff85f/docs/GLOSSARY.md) for platform and security terms.
+
 Copyright 2026 Connecting Solution & Applications Ltd.
 Licensed under the Apache License, Version 2.0; see [`NOTICE`](NOTICE).
 
