@@ -155,6 +155,10 @@
     "./individual-summary-request": {
       "types": "./dist/individual-summary-request.d.ts",
       "default": "./dist/individual-summary-request.js"
+    },
+    "./emergency-panel-request": {
+      "types": "./dist/emergency-panel-request.d.ts",
+      "default": "./dist/emergency-panel-request.js"
     }
   },
   "files": [
@@ -177,7 +181,7 @@
     "@noble/hashes": "2.4.0",
     "@noble/post-quantum": "0.7.1",
     "antifraud-data-utils-ts": "0.4.0",
-    "fhir-data-utils-ts": "0.8.2",
+    "fhir-data-utils-ts": "0.8.7",
     "sos-data-utils-ts": "0.8.10"
   },
   "devDependencies": {

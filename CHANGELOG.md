@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Build the protected Communication request for coded emergency panel drafts. Carry the selected card, LOINC panel and expected revision with the flat claims, using FHIR Data Utils 0.8.7.
+
 ## 0.8.8 - 2026-12-15
 
 - Add the runtime-neutral FHIR R4 exact-identifier patient match flow for use over an authenticated provider transport.
