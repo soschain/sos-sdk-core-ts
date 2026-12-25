@@ -1,7 +1,7 @@
 // Flow contract: the requester points to exactly one coded emergency panel and the operational request carries a bounded claims-first Bundle.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CommunicationClaim, FhirCodeSystems } from 'fhir-data-utils-ts'
+import { ClaimConsent, CommunicationClaim, ConsentDecisions, FhirCodeSystems } from 'fhir-data-utils-ts'
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy'
 import * as sdk from '../dist/index.js'
 
@@ -34,4 +34,23 @@ test('builds a revision-bound write from claims without including native respons
   assert.deepEqual(write.resource, resource)
   assert.throws(() => sdk.buildEmergencyPanelRequest({ ...input, operation: { ...operation, revision: -1 } }), /revision/u)
   assert.throws(() => sdk.buildEmergencyPanelRequest({ ...input, operation: { ...operation, resource: { ...resource, status: 'completed' } } }), /claims/u)
+})
+
+test('shares the exact approved panel revision and can withdraw the same audience', () => {
+  const audience = { organizationDid: example.didWeb, jurisdiction: 'ES-MD', roleClaim: 'ISCO-08|5412' }
+  const command = operation => {
+    const [entry] = sdk.buildEmergencyPanelRequest({ ...input, operation }).body.data
+    return JSON.parse(Buffer.from(entry.resource.meta.claims[CommunicationClaim.ContentAttachmentData], 'base64')).data[0]
+  }
+  const grant = command({ kind: 'approve', revision: 3, audience })
+  assert.deepEqual(grant.request, { method: 'PUT', url: 'Consent', ifMatch: 'W/"3"' })
+  assert.deepEqual(grant.resource.meta.claims, {
+    [ClaimConsent.subject]: [input.subject], [ClaimConsent.action]: [`${FhirCodeSystems.Loinc}|${input.panelCode}`],
+    [ClaimConsent.actorIdentifier]: [audience.organizationDid, 'urn:iso:3166-2:ES-MD'],
+    [ClaimConsent.actorRole]: [audience.roleClaim], [ClaimConsent.decision]: [ConsentDecisions.Permit],
+  })
+  const revoked = command({ kind: 'withdraw', audience })
+  assert.deepEqual(revoked.request, { method: 'PUT', url: 'Consent' })
+  assert.deepEqual(revoked.resource.meta.claims[ClaimConsent.decision], [ConsentDecisions.Deny])
+  assert.throws(() => command({ kind: 'approve', revision: 0, audience }), /revision/u)
 })
