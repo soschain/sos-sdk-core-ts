@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Author a card controller's per-panel draft editor grant and mark delegated draft requests separately from emergency disclosure.
+
 - Build claims-only commands to share an approved emergency panel revision with a specific organization, role and jurisdiction, or withdraw that permission.
 - Build the protected Communication request for coded emergency panel drafts. Carry the selected card, LOINC panel and expected revision with the flat claims, using FHIR Data Utils 0.8.7.
 

@@ -5,6 +5,7 @@ import { BundleTypes } from 'sos-data-utils-ts/bundle-contract'
 const responseType = 'QuestionnaireResponse'
 const attachmentType = 'application/fhir+json'
 const batchReference = `${responseType}/_batch`
+export const emergencyPanelDraftCategory = 'urn:soschain:emergency-panel-operation|edit-draft'
 
 type EmergencyPanelResponse = Readonly<{
   resourceType: typeof responseType
@@ -21,21 +22,26 @@ export type EmergencyPanelConsentAudience = Readonly<{
 type EmergencyPanelConsentOperation =
   | Readonly<{ kind: 'approve'; revision: number; audience: EmergencyPanelConsentAudience }>
   | Readonly<{ kind: 'withdraw'; audience: EmergencyPanelConsentAudience }>
+  | Readonly<{ kind: 'set-draft-editor'; editorDid: string; allowed: boolean }>
 
 export type EmergencyPanelRequestInput = Readonly<{
   subject: string
   sender: string
   panelCode: string
+  mode?: 'delegated-draft'
   operation: Readonly<{ kind: 'read' }> |
     Readonly<{ kind: 'write'; revision: number; resource: EmergencyPanelResponse }> |
     EmergencyPanelConsentOperation
 }>
 
-export function buildEmergencyPanelRequest({ subject, sender, panelCode, operation }: EmergencyPanelRequestInput) {
+export function buildEmergencyPanelRequest({ subject, sender, panelCode, operation, mode }: EmergencyPanelRequestInput) {
   if (!subject || !sender || /\s/u.test(subject) || /\s/u.test(sender)) {
     throw new TypeError('emergency_panel_subject_and_sender_required')
   }
   if (!/^[0-9]{1,8}-[0-9]$/u.test(panelCode)) throw new TypeError('emergency_panel_code_invalid')
+  if (mode === 'delegated-draft' && operation.kind !== 'read' && operation.kind !== 'write') {
+    throw new TypeError('emergency_panel_delegated_operation_invalid')
+  }
   const topic = `${FhirCodeSystems.Loinc}|${panelCode}`
   const command = buildCommand(operation, subject, topic)
   const buffer = new TextEncoder().encode(JSON.stringify({ resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.batch, data: [command] }))
@@ -44,6 +50,7 @@ export function buildEmergencyPanelRequest({ subject, sender, panelCode, operati
     [CommunicationClaim.Subject]: subject,
     [CommunicationClaim.Sender]: sender,
     [CommunicationClaim.Topic]: topic,
+    ...(mode === 'delegated-draft' && { [CommunicationClaim.Category]: emergencyPanelDraftCategory }),
     [CommunicationClaim.ContentAttachmentType]: attachmentType,
     [CommunicationClaim.ContentAttachmentData]: btoa(Array.from(buffer, byte => String.fromCharCode(byte)).join('')),
   }
@@ -62,10 +69,23 @@ function buildCommand(operation: EmergencyPanelRequestInput['operation'], subjec
     case 'approve':
     case 'withdraw':
       return buildConsent(operation, subject, topic)
+    case 'set-draft-editor': {
+      if (!/^did:web:[^\s/?#]{1,512}$/u.test(operation.editorDid) || typeof operation.allowed !== 'boolean') {
+        throw new TypeError('emergency_panel_editor_invalid')
+      }
+      const type = ResourceTypesFhirR4.Consent
+      return { type, request: { method: HttpRequestMethods.Put, url: type }, resource: { resourceType: type, meta: { claims: {
+        [ClaimConsent.subject]: [subject],
+        [ClaimConsent.action]: [topic],
+        [ClaimConsent.actorIdentifier]: [operation.editorDid],
+        [ClaimConsent.category]: [emergencyPanelDraftCategory],
+        [ClaimConsent.decision]: [operation.allowed ? ConsentDecisions.Permit : ConsentDecisions.Deny],
+      } } } }
+    }
   }
 }
 
-function buildConsent(operation: EmergencyPanelConsentOperation, subject: string, topic: string) {
+function buildConsent(operation: Exclude<EmergencyPanelConsentOperation, { kind: 'set-draft-editor' }>, subject: string, topic: string) {
   const { organizationDid, jurisdiction, roleClaim } = operation.audience
   if (!/^did:web:[^\s/?#]+$/u.test(organizationDid) || !/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/u.test(jurisdiction)
     || !/^ISCO-08\|[0-9]{4}$/u.test(roleClaim)) {
