@@ -1,4 +1,4 @@
-// Flow contract: the requester points to exactly one coded emergency panel and the operational request carries a bounded claims-first Bundle.
+// Flow contract: claims-only requests target one coded emergency panel. Draft delegation is explicit and never grants audience disclosure.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ClaimConsent, CommunicationClaim, ConsentDecisions, FhirCodeSystems } from 'fhir-data-utils-ts'
@@ -53,4 +53,27 @@ test('shares the exact approved panel revision and can withdraw the same audienc
   assert.deepEqual(revoked.request, { method: 'PUT', url: 'Consent' })
   assert.deepEqual(revoked.resource.meta.claims[ClaimConsent.decision], [ConsentDecisions.Deny])
   assert.throws(() => command({ kind: 'approve', revision: 0, audience }), /revision/u)
+})
+
+test('names one draft editor and marks delegated reads separately from responder disclosure', () => {
+  const editorDid = `${example.didWeb}:employee:synthetic:ISCO-08%7C3258`
+  const [entry] = sdk.buildEmergencyPanelRequest({
+    ...input, operation: { kind: 'set-draft-editor', editorDid, allowed: true },
+  }).body.data
+  const [grant] = JSON.parse(Buffer.from(entry.resource.meta.claims[CommunicationClaim.ContentAttachmentData], 'base64')).data
+  assert.deepEqual(grant.request, { method: 'PUT', url: 'Consent' })
+  assert.deepEqual(grant.resource.meta.claims, {
+    [ClaimConsent.subject]: [input.subject],
+    [ClaimConsent.action]: [`${FhirCodeSystems.Loinc}|${input.panelCode}`],
+    [ClaimConsent.actorIdentifier]: [editorDid],
+    [ClaimConsent.category]: ['urn:soschain:emergency-panel-operation|edit-draft'],
+    [ClaimConsent.decision]: [ConsentDecisions.Permit],
+  })
+  const [read] = sdk.buildEmergencyPanelRequest({
+    ...input, sender: editorDid, operation: { kind: 'read' }, mode: 'delegated-draft',
+  }).body.data
+  assert.equal(read.resource.meta.claims[CommunicationClaim.Category], 'urn:soschain:emergency-panel-operation|edit-draft')
+  assert.throws(() => sdk.buildEmergencyPanelRequest({
+    ...input, mode: 'delegated-draft', operation: { kind: 'set-draft-editor', editorDid, allowed: true },
+  }), /delegated/u)
 })
