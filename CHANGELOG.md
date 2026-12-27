@@ -3,6 +3,10 @@
 
 ## Unreleased
 
+## 0.8.9 - 2026-12-27
+
+- Pin SOS Data 0.8.16 for the coded emergency panel contract.
+
 - Author a card controller's per-panel draft editor grant and mark delegated draft requests separately from emergency disclosure.
 
 - Build claims-only commands to share an approved emergency panel revision with a specific organization, role and jurisdiction, or withdraw that permission.
