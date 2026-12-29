@@ -116,6 +116,10 @@
       "types": "./dist/incident-device-client.d.ts",
       "default": "./dist/incident-device-client.js"
     },
+    "./device-observation-publication": {
+      "types": "./dist/device-observation-publication.d.ts",
+      "default": "./dist/device-observation-publication.js"
+    },
     "./patient-device-association-client": {
       "types": "./dist/patient-device-association-client.d.ts",
       "default": "./dist/patient-device-association-client.js"
