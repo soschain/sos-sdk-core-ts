@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Author registered medical-device reading collections as one claims-first Communication for the shared patient-device index.
+
 ## 0.8.9 - 2026-12-27
 
 - Pin SOS Data 0.8.16 for the coded emergency panel contract.
