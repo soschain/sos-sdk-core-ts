@@ -24,6 +24,13 @@ type RequestOptions = Readonly<{
 }>
 export type PatientDeviceAssociationTransport = (path: string, input: RequestOptions) => Promise<Response>
 
+export function buildPatientDeviceObservationPath(route: RouteContext): string {
+  return buildTenantResourceActionPath({
+    ...route, version: 'v1', section: GatewayRouteSections.Individual,
+    format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.Observation, action: '_patient-device',
+  })
+}
+
 export class PatientDeviceAssociationResponseError extends Error {
   constructor(readonly status: number) {
     super('The gateway did not accept the patient device request.')
@@ -143,10 +150,7 @@ export function createPatientDeviceAssociationClient(
     format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.DeviceUseStatement, action: '_association',
   })
 
-  const observationPath = buildTenantResourceActionPath({
-    tenantId, jurisdiction, sector, version: 'v1', section: GatewayRouteSections.Individual,
-    format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.Observation, action: '_patient-device',
-  })
+  const observationPath = buildPatientDeviceObservationPath({ tenantId, jurisdiction, sector })
   const monitoringPath = buildTenantResourceActionPath({
     tenantId, jurisdiction, sector, version: 'v1', section: GatewayRouteSections.Individual,
     format: GatewayRouteFormats.FhirApi, resourceType: ResourceTypesFhirR4.Communication, action: '_patient-device-monitoring',

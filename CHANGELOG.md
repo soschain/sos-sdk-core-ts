@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Read the latest authorized incident sample through the shared patient-device Observation route. Preserve the distinction between access denied and no current sample.
+
 - Author registered medical-device reading collections as one claims-first Communication for the shared patient-device index.
 
 ## 0.8.9 - 2026-12-27

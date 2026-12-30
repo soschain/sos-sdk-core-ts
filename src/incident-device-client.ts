@@ -4,6 +4,7 @@ import {
   buildIncidentDeviceGatewayPath, IncidentDeviceObservationActions,
   type IncidentDeviceCapture, type IncidentDeviceRead, type IncidentDeviceReading,
 } from 'sos-data-utils-ts/incident-device-observation'
+import { buildPatientDeviceObservationPath } from './patient-device-association-client.js'
 
 type Context = Parameters<typeof buildIncidentDeviceGatewayPath>[0]
 type IncidentDevicePost = (
@@ -50,6 +51,25 @@ function readObservation(value: unknown): IncidentDeviceReading {
   }
 }
 
+async function readLatestResponse(result: Response): Promise<IncidentDeviceReading | undefined> {
+  if (result.status === 204) return undefined
+  if (result.status !== 200) throw new IncidentDeviceResponseError(result.status)
+  return readObservation(await result.json())
+}
+
+/** The authenticated transport supplies authority for this exact incident. */
+export function createIncidentDeviceObservationReader(context: Context, send: (
+  path: string, options: Readonly<{ method: 'GET'; signal?: AbortSignal }>,
+) => Promise<Response>) {
+  const path = buildPatientDeviceObservationPath(context)
+  return {
+    async latest({ subjectDid, incidentId }: IncidentDeviceRead, signal?: AbortSignal) {
+      const query = new URLSearchParams({ subjectDid, incidentId })
+      return readLatestResponse(await send(`${path}?${query}`, { method: 'GET', signal }))
+    },
+  }
+}
+
 /** A server-owned authenticated transport supplies the selected provider and the current bearer for each call. */
 export function createIncidentDeviceClient(context: Context, post: IncidentDevicePost) {
   const capture = buildIncidentDeviceGatewayPath(context, IncidentDeviceObservationActions.Capture)
@@ -60,10 +80,7 @@ export function createIncidentDeviceClient(context: Context, post: IncidentDevic
       if (result.status !== 204) throw new IncidentDeviceResponseError(result.status)
     },
     async latest(input: IncidentDeviceRead, signal?: AbortSignal): Promise<IncidentDeviceReading | undefined> {
-      const result = await post(latest, input, signal)
-      if (result.status === 204) return undefined
-      if (result.status !== 200) throw new IncidentDeviceResponseError(result.status)
-      return readObservation(await result.json())
+      return readLatestResponse(await post(latest, input, signal))
     },
   }
 }
