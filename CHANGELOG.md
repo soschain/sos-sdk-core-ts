@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- Reconstruct a device Observation panel from its linked component entries in the authorized history page.
+
 - Read the latest authorized incident sample through the shared patient-device Observation route. Preserve the distinction between access denied and no current sample.
 
 - Author registered medical-device reading collections as one claims-first Communication for the shared patient-device index.

@@ -76,7 +76,7 @@ function readMonitoringNotice(resource: unknown, subjectDid: string) {
   return { id, clinicDid, createdAt, associationId, deviceReference: `${prefix}${deviceId}`, kind }
 }
 
-function readObservation(resource: unknown, deviceReference: string) {
+function readObservation(resource: unknown, deviceReference: string, members: Map<string, unknown>) {
   const observation = record(resource)
   const metadata = record(observation?.meta)
   const claims = record(metadata?.claims)
@@ -89,9 +89,28 @@ function readObservation(resource: unknown, deviceReference: string) {
     || claims[ObservationClaim.Device] !== `Device/${deviceReference.slice(prefix.length)}`) {
     throw new TypeError('The gateway returned an invalid device observation.')
   }
-  const projected = projectVitalSignObservationR4(buildFlatClaimResourceEntry({
-    entryId: id, resourceType, claims: claims as Record<string, string>,
-  }))
+  const primary = buildFlatClaimResourceEntry({ entryId: id, resourceType, claims: claims as Record<string, string> })
+  const membership = primary.claims[ObservationClaim.HasMember]
+  const references = membership?.split(',').map(value => value.trim()) ?? []
+  if (membership !== undefined && (references.length !== 2 || new Set(references).size !== references.length)) {
+    throw new TypeError('The gateway returned invalid device observation component references.')
+  }
+  const components = references.map(reference => {
+    const child = record(members.get(reference))
+    const values = record(record(child?.meta)?.claims)
+    const childId = child?.id
+    if (child?.resourceType !== resourceType || typeof childId !== 'string' || !values
+      || Object.values(values).some(value => typeof value !== 'string')
+      || values[ObservationClaim.Status] !== undefined || values[ObservationClaim.HasMember] !== undefined
+      || values[ObservationClaim.Subject] !== primary.claims[ObservationClaim.Subject]
+      || values[ObservationClaim.EffectiveDateTime] !== primary.claims[ObservationClaim.EffectiveDateTime]
+      || values[ObservationClaim.Device] !== primary.claims[ObservationClaim.Device]) {
+      throw new TypeError('The gateway returned an invalid or missing device observation component.')
+    }
+    members.delete(reference)
+    return buildFlatClaimResourceEntry({ entryId: childId, resourceType, claims: values as Record<string, string> })
+  })
+  const projected = projectVitalSignObservationR4({ primary, components, entries: [primary, ...components] })
   return { ...projected, id, ...(typeof versionId === 'string' && { meta: { versionId } }) }
 }
 
@@ -172,17 +191,34 @@ export function createPatientDeviceAssociationClient(
     return bundleEntries(await request(`${path}?${query}`, { method: 'GET', ...(signal && { signal }) }))
   }
 
-  async function readSearchPage(pagePath: string, query: URLSearchParams, after: string | undefined, validCursor: (value: string) => boolean, signal?: AbortSignal) {
+  async function readSearchPage(pagePath: string, query: URLSearchParams, after: string | undefined, validCursor: (value: string) => boolean, signal?: AbortSignal, includeComponents = false) {
     const filters = [...query.entries()]
     if (after) query.set('after', after)
     const response = await requestResponse(`${pagePath}?${query}`, { method: 'GET', ...(signal && { signal }) })
     const bundle = record(await response.json())
     if (bundle?.resourceType !== ResourceTypesFhirR4.Bundle || bundle.type !== 'searchset'
-      || !Array.isArray(bundle.entry) || bundle.entry.length > 100) {
+      || !Array.isArray(bundle.entry) || bundle.entry.length > (includeComponents ? 300 : 100)) {
       throw new TypeError('The gateway returned an invalid device observation page.')
     }
-    const entries = bundle.entry.map(entry => record(entry)?.resource)
-    if (bundle.link === undefined) return { entries, next: undefined, headers: response.headers }
+    const entries: unknown[] = []
+    const members = new Map<string, unknown>()
+    for (const raw of bundle.entry) {
+      const entry = record(raw)
+      if (!includeComponents || record(entry?.search)?.mode !== 'include') {
+        entries.push(entry?.resource)
+        continue
+      }
+      const resource = record(entry?.resource)
+      const reference = `Observation/${resource?.id}`
+      if (typeof resource?.id !== 'string' || members.has(reference)) {
+        throw new TypeError('The gateway returned an invalid device observation component entry.')
+      }
+      members.set(reference, resource)
+    }
+    if (entries.length > 100 || members.size > 2 * entries.length) {
+      throw new TypeError('The gateway returned an invalid device observation page.')
+    }
+    if (bundle.link === undefined) return { entries, members, next: undefined, headers: response.headers }
     const [link] = Array.isArray(bundle.link) && bundle.link.length === 1 ? bundle.link : []
     const url = record(link)?.url
     if (record(link)?.relation !== 'next' || typeof url !== 'string' || !url.startsWith(`${pagePath}?`)) {
@@ -194,7 +230,7 @@ export function createPatientDeviceAssociationClient(
       || !next || !validCursor(next) || next === after) {
       throw new TypeError('The gateway returned an invalid device observation continuation.')
     }
-    return { entries, next, headers: response.headers }
+    return { entries, members, next, headers: response.headers }
   }
 
   async function mutate(method: 'PUT' | 'DELETE', intent: PatientDeviceAssociationIntent, signal?: AbortSignal) {
@@ -263,9 +299,11 @@ export function createPatientDeviceAssociationClient(
       if (!deviceUrn(deviceReference) || (after !== undefined && !observationCursor.test(after))) {
         throw new TypeError('A valid observation device and cursor are required.')
       }
-      const page = await readSearchPage(observationPath, new URLSearchParams({ subjectDid, deviceReference }), after, cursor => observationCursor.test(cursor), signal)
+      const page = await readSearchPage(observationPath, new URLSearchParams({ subjectDid, deviceReference }), after, cursor => observationCursor.test(cursor), signal, true)
       const observationDefinitionUrl = readObservationDefinitionUrl(page.headers)
-      return { observations: page.entries.map(entry => readObservation(entry, deviceReference)), next: page.next,
+      const observations = page.entries.map(entry => readObservation(entry, deviceReference, page.members))
+      if (page.members.size) throw new TypeError('The gateway returned an unlinked device observation component.')
+      return { observations, next: page.next,
         ...(observationDefinitionUrl && { observationDefinitionUrl }) }
     },
     async listMonitoringNotices(after?: string, signal?: AbortSignal) {

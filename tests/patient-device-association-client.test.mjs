@@ -226,3 +226,21 @@ test('submits the exact observation revisions and rejects a receipt for another 
   await assert.rejects(client.withdrawObservations({ ...selection, observations: [] }), /select distinct device observations/iu)
   assert.equal(calls.length, 4)
 })
+
+test('projects linked reduced measurements into the one visible device Observation', async () => {
+  const [panel] = normalizeVitalSignDeviceBatch({
+    subjectReference: `Patient/${associationId}`, deviceReference: `Device/${deviceId}`,
+    readings: [{ kind: 'blood-pressure', systolic: 120, diastolic: 80, measuredAt: effectiveFrom, entryId: associationId }],
+  })
+  const entries = panel.entries.map((item, index) => ({
+    resource: { resourceType: item.resourceType, id: item.entryId, meta: { claims: item.claims } },
+    search: { mode: index === 0 ? 'match' : 'include' },
+  }))
+  const client = createPatientDeviceAssociationClient(context, async () =>
+    Response.json({ resourceType: 'Bundle', type: 'searchset', entry: entries }))
+  const page = await client.readObservationPage({ deviceReference })
+  assert.equal(page.observations.length, 1)
+  assert.deepEqual(page.observations[0].component.map(item => item.valueQuantity.value), [120, 80])
+  entries.pop()
+  await assert.rejects(client.readObservationPage({ deviceReference }), /component/u)
+})
